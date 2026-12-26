@@ -33,9 +33,9 @@ button:hover,button:focus-visible{background:var(--or);color:var(--nuit)}
 #f-img{max-width:100%;max-height:45vh;margin-bottom:18px}
 #fiche button{color:var(--ivoire);background:none;margin-top:28px}
 #fondu{position:fixed;inset:0;z-index:3;background:#000;opacity:0;pointer-events:none;transition:opacity .45s}
-#pad{left:16px;bottom:60px;display:none;grid-template-columns:repeat(3,48px);gap:4px}
-#pad button{height:48px;padding:0;touch-action:none;user-select:none}
-@media(pointer:coarse){#pad{display:grid}#viseur,#aide{display:none}#guide{bottom:180px}#carte{width:110px;height:77px}}
+#pad{left:24px;bottom:32px;display:none;width:120px;height:120px;border-radius:50%;background:rgba(32,22,18,.55);border:2px solid var(--or);touch-action:none;user-select:none}
+#stick{position:absolute;left:34px;top:34px;width:48px;height:48px;border-radius:50%;background:var(--or)}
+@media(pointer:coarse){#pad{display:block}#viseur,#aide{display:none}#guide{bottom:180px}#carte{width:110px;height:77px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -59,7 +59,7 @@ button:hover,button:focus-visible{background:var(--or);color:var(--nuit)}
   <canvas id="carte" width="160" height="112"></canvas>
   <div id="viseur"></div>
   <div id="guide" class="cache"><button id="prec">Précédente</button><button id="quitter">Visite libre</button><button id="suiv">Suivante</button></div>
-  <div id="pad"><i></i><button data-k="KeyW" aria-label="Avancer">▲</button><i></i><button data-k="KeyA" aria-label="Gauche">◀</button><button data-k="KeyS" aria-label="Reculer">▼</button><button data-k="KeyD" aria-label="Droite">▶</button></div>
+  <div id="pad" aria-label="Joystick de déplacement"><span id="stick"></span></div>
 </div>
 
 <aside id="fiche"><img id="f-img" alt=""><h2 id="f-titre"></h2><p class="meta" id="f-meta"></p><p id="f-desc"></p><button id="fermer">Fermer</button></aside>
@@ -229,14 +229,14 @@ addEventListener('blur',()=>Object.keys(touches).forEach(k=>touches[k]=false));
 
 // Souris verrouillée, ou glisser (souris et tactile)
 let glisse=null, parcours=0;
-toileDom.addEventListener('pointerdown',e=>{ glisse=[e.clientX,e.clientY]; parcours=0; pointer(e); });
-addEventListener('pointerup',()=>glisse=null);
-addEventListener('pointercancel',()=>glisse=null);
+toileDom.addEventListener('pointerdown',e=>{ glisse=[e.clientX,e.clientY,e.pointerId]; parcours=0; pointer(e); });
+addEventListener('pointerup',e=>{ if(glisse&&e.pointerId===glisse[2]) glisse=null; });
+addEventListener('pointercancel',e=>{ if(glisse&&e.pointerId===glisse[2]) glisse=null; });
 function pointer(e){ souris.set(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2); }
 addEventListener('pointermove',e=>{
   if(verrou()){ tourner(e.movementX,e.movementY,.0022); return; }
   pointer(e);
-  if(glisse){ const dx=e.clientX-glisse[0], dy=e.clientY-glisse[1]; parcours+=Math.abs(dx)+Math.abs(dy); tourner(dx,dy,.004); glisse=[e.clientX,e.clientY]; }
+  if(glisse && e.pointerId===glisse[2]){ const dx=e.clientX-glisse[0], dy=e.clientY-glisse[1]; parcours+=Math.abs(dx)+Math.abs(dy); tourner(dx,dy,.004); glisse=[e.clientX,e.clientY,e.pointerId]; }
 });
 toileDom.addEventListener('click',()=>{
   if(!actif || parcours>8) return;
@@ -289,19 +289,30 @@ $('fermer').onclick=fermer;
 $('suiv').onclick=()=>allerA(guide+1);
 $('prec').onclick=()=>allerA(guide-1);
 $('quitter').onclick=()=>{ guide=-1; fermer(); $('guide').classList.add('cache'); };
-document.querySelectorAll('#pad button').forEach(b=>{
-  b.onpointerdown=()=>touches[b.dataset.k]=true;
-  b.onpointerup=b.onpointerleave=b.onpointercancel=()=>touches[b.dataset.k]=false;
-});
+// Joystick tactile (analogique)
+const joy={x:0,y:0,id:null};
+function bouger(e){
+  if(e.pointerId!==joy.id) return;
+  e.stopPropagation();
+  const r=$('pad').getBoundingClientRect();
+  let x=(e.clientX-r.left-r.width/2)/40, y=(e.clientY-r.top-r.height/2)/40;
+  const n=Math.max(1,Math.hypot(x,y)); joy.x=x/n; joy.y=y/n;
+  $('stick').style.transform=`translate(${joy.x*36}px,${joy.y*36}px)`;
+}
+function lacher(){ joy.x=joy.y=0; joy.id=null; $('stick').style.transform=''; }
+$('pad').onpointerdown=e=>{ joy.id=e.pointerId; $('pad').setPointerCapture(e.pointerId); bouger(e); };
+$('pad').onpointermove=bouger;
+$('pad').onpointerup=$('pad').onpointercancel=$('pad').onlostpointercapture=lacher;
+addEventListener('blur',lacher);
 
 /* ---------- Déplacement, carte, boucle ---------- */
 const libreEn=(x,z)=>!obstacles.some(([a,b,c,d])=>x>a-.4&&x<c+.4&&z>b-.4&&z<d+.4);
 function deplacer(dt){
   if(guide>=0 || $('fiche').classList.contains('ouverte')) return;
   const k=(a,b)=>touches[a]||touches[b]?1:0;
-  let av=k('KeyW','ArrowUp')-k('KeyS','ArrowDown'), co=k('KeyD','ArrowRight')-k('KeyA','ArrowLeft');
+  let av=k('KeyW','ArrowUp')-k('KeyS','ArrowDown')-joy.y, co=k('KeyD','ArrowRight')-k('KeyA','ArrowLeft')+joy.x;
   const n=Math.hypot(av,co); if(!n) return;
-  const v=4*dt/n, s=Math.sin(lacet), c=Math.cos(lacet);
+  const v=4*dt/Math.max(1,n), s=Math.sin(lacet), c=Math.cos(lacet);
   const dx=(-s*av+c*co)*v, dz=(-c*av-s*co)*v, p=camera.position;
   if(libreEn(p.x+dx,p.z)) p.x+=dx; // glisse le long des murs
   if(libreEn(p.x,p.z+dz)) p.z+=dz;
